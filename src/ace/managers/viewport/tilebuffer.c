@@ -471,10 +471,6 @@ void tileBufferProcess(tTileBufferManager *pManager) {
 		}
 		// Not redrawing same column on movement side?
 		if (wMarginXPos != pState->pMarginX->wTilePos) {
-			if (wDeltaX < 0) {
-				// Shrink the top/bottom margin draw by one tile to prevent corkscrewing to the left of display
-				--pState->pMarginY->wTileEnd;
-			}
 			// Not finished redrawing all column tiles?
 			if(pState->pMarginX->wTileCurr < pState->pMarginX->wTileEnd) {
 				UWORD uwTileOffsY = SCROLLBUFFER_HEIGHT_MODULO(
@@ -588,6 +584,26 @@ void tileBufferProcess(tTileBufferManager *pManager) {
 			pState->pMarginY = &pState->sMarginU;
 			pState->pMarginOppositeY = &pState->sMarginD;
 		}
+	}
+
+#if defined(ACE_SCROLLBUFFER_ENABLE_SCROLL_X)
+	// A pending row can overwrite another bitplane after its old columns leave the buffer.
+	if(pState->pMarginY->wTileCurr < pState->pMarginY->wTileEnd) {
+		WORD wStartX = MAX(
+			0, (pManager->pCamera->uPos.uwX >> ubTileShift) - (ACE_SCROLLBUFFER_X_MARGIN_SIZE + SCROLLBUFFER_X_DRAW_MARGIN_SIZE)
+		);
+		WORD wEndX = wStartX + pManager->ubMarginYLength;
+
+		if(pState->pMarginY->wTileCurr < wStartX) {
+			pState->pMarginY->wTileCurr = MIN(wStartX, pState->pMarginY->wTileEnd);
+		}
+		if(pState->pMarginY->wTileEnd > wEndX) {
+			pState->pMarginY->wTileEnd = MAX(wEndX, pState->pMarginY->wTileCurr);
+		}
+	}
+#endif
+
+	if (wDeltaY) {
 		// Not drawing same row?
 		if (wMarginYPos != pState->pMarginY->wTilePos) {
 			// Not finished redrawing all row tiles?
