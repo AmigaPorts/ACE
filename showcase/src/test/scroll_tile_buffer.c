@@ -297,9 +297,6 @@ static UBYTE getBobColor(UBYTE ubSeed) {
 		return ubSeed % 2 ? 3 : 2;
 	}
 
-	if(!ubBobColorCount) {
-		return ubFirstBobColor;
-	}
 	return ubFirstBobColor + (ubSeed % ubBobColorCount);
 }
 
@@ -422,43 +419,30 @@ static void processScrollTileBuffer(void) {
 
 static void createView(void) {
 #ifdef ACE_USE_AGA_FEATURES
-	if(s_ubBpp > 5) {
-		s_pView = viewCreate(0,
-			TAG_VIEW_GLOBAL_PALETTE, 1,
-			TAG_VIEW_GLOBAL_BPP, 1,
-			TAG_VIEW_USES_AGA, 1,
-		TAG_END);
-		s_pHudVPort = vPortCreate(0,
-			TAG_VPORT_VIEW, s_pView,
-			TAG_VPORT_HEIGHT, HUD_HEIGHT,
-			TAG_VPORT_BPP, s_ubBpp,
-			TAG_VPORT_USES_AGA, 1,
-			TAG_VPORT_FMODE, s_ubFmode,
-		TAG_END);
-		s_pTileVPort = vPortCreate(0,
-			TAG_VPORT_VIEW, s_pView,
-			TAG_VPORT_BPP, s_ubBpp,
-			TAG_VPORT_USES_AGA, 1,
-			TAG_VPORT_FMODE, s_ubFmode,
-		TAG_END);
-	}
-	else
+	UBYTE isAga = s_ubBpp > 5;
+	UBYTE ubFmode = isAga ? s_ubFmode : 0;
 #endif
-	{
-		s_pView = viewCreate(0,
-			TAG_VIEW_GLOBAL_PALETTE, 1,
-			TAG_VIEW_GLOBAL_BPP, 1,
+	s_pView = viewCreate(0,
+		TAG_VIEW_GLOBAL_PALETTE, 1,
+		TAG_VIEW_GLOBAL_BPP, 1,
 		TAG_END);
-		s_pHudVPort = vPortCreate(0,
-			TAG_VPORT_VIEW, s_pView,
-			TAG_VPORT_HEIGHT, HUD_HEIGHT,
-			TAG_VPORT_BPP, s_ubBpp,
+	s_pHudVPort = vPortCreate(0,
+		TAG_VPORT_VIEW, s_pView,
+		TAG_VPORT_HEIGHT, HUD_HEIGHT,
+		TAG_VPORT_BPP, s_ubBpp,
+#ifdef ACE_USE_AGA_FEATURES
+		TAG_VPORT_USES_AGA, isAga,
+		TAG_VPORT_FMODE, ubFmode,
+#endif
 		TAG_END);
-		s_pTileVPort = vPortCreate(0,
-			TAG_VPORT_VIEW, s_pView,
-			TAG_VPORT_BPP, s_ubBpp,
+	s_pTileVPort = vPortCreate(0,
+		TAG_VPORT_VIEW, s_pView,
+		TAG_VPORT_BPP, s_ubBpp,
+#ifdef ACE_USE_AGA_FEATURES
+		TAG_VPORT_USES_AGA, isAga,
+		TAG_VPORT_FMODE, ubFmode,
+#endif
 		TAG_END);
-	}
 
 	s_pHudBuffer = simpleBufferCreate(0,
 		TAG_SIMPLEBUFFER_VPORT, s_pHudVPort,
@@ -521,66 +505,24 @@ static UBYTE getMaxBpp(void) {
 #endif
 }
 
-static void setBpp(UBYTE ubBpp) {
-	if(ubBpp < 2 || ubBpp > getMaxBpp() || ubBpp == s_ubBpp) {
-		return;
-	}
-	s_ubBpp = ubBpp;
-#ifndef ACE_USE_AGA_FEATURES
-	s_ubFmode = 0;
-#endif
-	recreateView();
-}
-
-static void setFmode(UBYTE ubFmode) {
-#ifdef ACE_USE_AGA_FEATURES
-	if(s_ubBpp <= 5 || s_ubFmode == ubFmode) {
-		return;
-	}
-	s_ubFmode = ubFmode;
-	recreateView();
-#else
-	(void)ubFmode;
-#endif
-}
-
 static void handleConfigKeys(void) {
-	if(keyUse(KEY_2)) {
-		setBpp(2);
+	UBYTE ubMaxBpp = getMaxBpp();
+	for(UBYTE ubBpp = 2; ubBpp <= ubMaxBpp; ++ubBpp) {
+		if(keyUse(KEY_2 + ubBpp - 2)) {
+			if(s_ubBpp != ubBpp) {
+				s_ubBpp = ubBpp;
+				recreateView();
+			}
+			break;
+		}
 	}
-	else if(keyUse(KEY_3)) {
-		setBpp(3);
-	}
-	else if(keyUse(KEY_4)) {
-		setBpp(4);
-	}
-	else if(keyUse(KEY_5)) {
-		setBpp(5);
-	}
-#ifdef ACE_USE_AGA_FEATURES
-	else if(keyUse(KEY_6)) {
-		setBpp(6);
-	}
-	else if(keyUse(KEY_7)) {
-		setBpp(7);
-	}
-	else if(keyUse(KEY_8)) {
-		setBpp(8);
-	}
-#endif
 
 #ifdef ACE_USE_AGA_FEATURES
-	if(keyUse(KEY_Z)) {
-		setFmode(0);
-	}
-	if(keyUse(KEY_X)) {
-		setFmode(1);
-	}
-	if(keyUse(KEY_C)) {
-		setFmode(2);
-	}
-	if(keyUse(KEY_V)) {
-		setFmode(3);
+	for(UBYTE ubFmode = 0; ubFmode < 4; ++ubFmode) {
+		if(keyUse(KEY_Z + ubFmode) && s_ubBpp > 5 && s_ubFmode != ubFmode) {
+			s_ubFmode = ubFmode;
+			recreateView();
+		}
 	}
 #endif
 	if(!s_isManualMove && keyUse(KEY_D)) {
@@ -622,7 +564,7 @@ static void getAutoMove(WORD *pDx, WORD *pDy) {
 	ULONG ulElapsed = timerGetDelta(s_ulMoveStart, timerGet());
 	ULONG ulFreq = systemGetVerticalBlankFrequency();
 	ULONG ulStep = ulElapsed / (ulFreq * 2);
-	const tAutoMove *pMove = &s_pAutoMoves[ulStep % (sizeof(s_pAutoMoves) / sizeof(s_pAutoMoves[0]))];
+	const tAutoMove *pMove = &s_pAutoMoves[ulStep % ARRAY_SIZE(s_pAutoMoves)];
 
 	if(!pMove->bAimStep) {
 		UBYTE isPulseOn = ((ulElapsed / MAX(1, ulFreq / 10)) & 1) == 0;
@@ -666,9 +608,6 @@ static void getManualMove(WORD *pDx, WORD *pDy) {
 }
 
 void gsTestDiagScrollTileBufferCreate(void) {
-	if(s_ubBpp > getMaxBpp()) {
-		s_ubBpp = getMaxBpp();
-	}
 	s_pFont = fontCreateFromPath("data/silkscreen.fnt");
 	s_pTextBitMap = fontCreateTextBitMap(336, s_pFont->uwHeight);
 	createView();
