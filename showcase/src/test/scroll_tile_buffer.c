@@ -186,12 +186,6 @@ static void drawHeaderLine(UWORD uwY, const char *szText, UBYTE ubTextColor) {
 static void drawHeader(void) {
 	char szLine[96];
 	UBYTE ubTextColor = (1 << s_ubBpp) - 1;
-	UBYTE isIntro = s_uwIntroFrame < INTRO_MOVE_FRAMES;
-	const char *szMode = s_isManualMove ? "MANUAL" : "AUTO";
-
-	if(isIntro) {
-		szMode = s_isIntroPaused ? "PAUSED" : "REPRO";
-	}
 
 	blitRect(
 		s_pHudBuffer->pBack, 0, 0,
@@ -199,13 +193,13 @@ static void drawHeader(void) {
 	);
 	sprintf(
 		szLine, "TILEBUFFER %s BPP:%u FMODE:%u BOBS:%s DBLBUF:%s",
-		szMode,
+		s_isManualMove ? "MANUAL" : "AUTO",
 		s_ubBpp, s_ubFmode,
 		s_isBobsEnabled ? "ON" : "OFF",
 		s_isDblBuf ? "ON" : "OFF"
 	);
 	drawHeaderLine(4, szLine, ubTextColor);
-	drawHeaderLine(14, isIntro ? "SPACE:pause/resume ESC:menu" : "SPACE:auto/manual WSAD:move ESC:menu", ubTextColor);
+	drawHeaderLine(14, "SPACE:auto/manual WSAD:move ESC:menu", ubTextColor);
 #ifdef ACE_USE_AGA_FEATURES
 	if(s_ubBpp > 5) {
 		drawHeaderLine(24, "2-8:bpp Z/X/C/V:fmode 0/1/2/3 B:bobs D:dblbuf", ubTextColor);
@@ -605,8 +599,8 @@ static void handleConfigKeys(void) {
 			s_isManualMove = !s_isManualMove;
 			s_ulMoveStart = timerGet();
 			initAutoMoveState();
+			drawHeader();
 		}
-		drawHeader();
 	}
 }
 
@@ -708,7 +702,6 @@ void gsTestDiagScrollTileBufferLoop(void) {
 	if(isIntro && s_uwIntroFrame == INTRO_MOVE_FRAMES) {
 		s_ulMoveStart = timerGet();
 		initAutoMoveState();
-		drawHeader();
 	}
 	processScrollTileBuffer();
 	copProcessBlocks();
