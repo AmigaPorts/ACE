@@ -25,7 +25,7 @@
 #define MAP_TILES_Y 96
 #define HUD_HEIGHT 32
 #define BOB_COUNT 5
-#define INTRO_MOVE_FRAMES 140
+#define INTRO_FINAL_UP_FRAMES 67
 
 typedef struct tAutoMove {
 	BYTE bX;
@@ -506,6 +506,10 @@ static UBYTE getMaxBpp(void) {
 #endif
 }
 
+static UWORD getIntroFrameCount(void) {
+	return (s_isDblBuf ? 73 : 66) + INTRO_FINAL_UP_FRAMES;
+}
+
 static void handleConfigKeys(void) {
 	UBYTE ubMaxBpp = getMaxBpp();
 	for(UBYTE ubBpp = 2; ubBpp <= ubMaxBpp; ++ubBpp) {
@@ -535,7 +539,7 @@ static void handleConfigKeys(void) {
 		drawHeader();
 	}
 	if(keyUse(KEY_SPACE)) {
-		if(s_uwIntroFrame < INTRO_MOVE_FRAMES) {
+		if(s_uwIntroFrame < getIntroFrameCount()) {
 			s_isIntroPaused = !s_isIntroPaused;
 		}
 		else {
@@ -549,14 +553,17 @@ static void handleConfigKeys(void) {
 
 static void getIntroMove(WORD *pDx, WORD *pDy) {
 	UWORD uwFrame = s_uwIntroFrame++;
+	UWORD uwFirstUpEnd = s_isDblBuf ? 11 : 10;
+	UWORD uwDownEnd = s_isDblBuf ? 13 : 11;
+	UWORD uwFinalUpStart = getIntroFrameCount() - INTRO_FINAL_UP_FRAMES;
 
 	*pDx = uwFrame < 8 ? 0 : 2;
 	*pDy = 0;
 	// Suspend the top row while scrolling right, then resume it and bring it into view.
-	if((uwFrame >= 8 && uwFrame < 11) || uwFrame >= 73) {
+	if((uwFrame >= 8 && uwFrame < uwFirstUpEnd) || uwFrame >= uwFinalUpStart) {
 		*pDy = -2;
 	}
-	else if(uwFrame >= 11 && uwFrame < 13) {
+	else if(uwFrame >= uwFirstUpEnd && uwFrame < uwDownEnd) {
 		*pDy = 2;
 	}
 }
@@ -628,7 +635,8 @@ void gsTestDiagScrollTileBufferLoop(void) {
 		vPortWaitForEnd(s_pTileVPort);
 		return;
 	}
-	UBYTE isIntro = s_uwIntroFrame < INTRO_MOVE_FRAMES;
+	UWORD uwIntroFrameCount = getIntroFrameCount();
+	UBYTE isIntro = s_uwIntroFrame < uwIntroFrameCount;
 	if(isIntro) {
 		getIntroMove(&wDx, &wDy);
 	}
@@ -639,7 +647,7 @@ void gsTestDiagScrollTileBufferLoop(void) {
 		getAutoMove(&wDx, &wDy);
 	}
 	cameraMoveBy(s_pTileBuffer->pCamera, wDx, wDy);
-	if(isIntro && s_uwIntroFrame == INTRO_MOVE_FRAMES) {
+	if(isIntro && s_uwIntroFrame == uwIntroFrameCount) {
 		s_ulMoveStart = timerGet();
 		initAutoMoveState();
 	}
