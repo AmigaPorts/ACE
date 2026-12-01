@@ -462,10 +462,11 @@ static void createView(void) {
 		TAG_TILEBUFFER_MAX_TILESET_SIZE, TILE_COUNT,
 	TAG_END);
 
-	setupPalette();
 	s_uwIntroFrame = 0;
 	s_isManualMove = 0;
 	s_isIntroPaused = 0;
+
+	setupPalette();
 	drawHeader();
 	fillTileMap();
 	cameraSetCoord(
