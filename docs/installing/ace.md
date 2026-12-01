@@ -50,6 +50,7 @@ Some notes:
 - If you're on cygwin, you might need to add `-G "Unix Makefiles"`.
 - If you want to enable debug build (e.g. to have logs and better sanity checks), pass `-DCMAKE_BUILD_TYPE=Debug`.
 - To enable AGA-specific ACE features, pass `-DACE_USE_AGA_FEATURES=ON`.
+- `-DACE_TILEBUFFER_REDRAW_HOG=ON` skips waits between blits during full tile-buffer redraws. Enable it only when targeting OCS/ECS machines with a 16-bit Chip RAM bus. It requires Bartman's GCC and has no effect in AGA or `ACE_DEBUG` builds.
 - If you really want to depend on standalone-built ACE library, be sure to take note of the commit you've built it from.
   ACE breaks things very often and it's almost certain that after some time you won't be able to build your game with latest ACE version.
 - By default, ACE is built as a bunch of .o files which are then linked to your executable using powers of CMake.

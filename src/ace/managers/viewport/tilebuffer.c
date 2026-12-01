@@ -11,7 +11,7 @@
 
 #define TILEBUFFER_MAX_TILESET_SIZE (1 << (8 * sizeof(tTileBufferTileIndex)))
 
-#if !defined(ACE_DEBUG)
+#if defined(ACE_TILEBUFFER_REDRAW_HOG) && defined(BARTMAN_GCC) && !defined(ACE_USE_AGA_FEATURES) && !defined(ACE_DEBUG)
 #define TILEBUFFER_REDRAW_HOG 1
 #else
 #define TILEBUFFER_REDRAW_HOG 0
@@ -709,13 +709,17 @@ static inline void tileBufferRedrawAllInternal(tTileBufferManager *pManager, UBY
 	// Draw
 	UWORD uwBltsize = tileBufferSetupTileDraw(pManager);
 	tTileBufferTileIndex **pTileData = pManager->pTileData;
+#if TILEBUFFER_REDRAW_HOG
 	systemSetDmaBit(DMAB_BLITHOG, 1);
+#endif
 #if defined ACE_DEBUG
 	if (systemBlitterIsReleasedToOs()) {
 		logWrite("ERR: you called tileBufferRedrawAll but the blitter is not owned!");
 	}
 #endif
+#if TILEBUFFER_REDRAW_HOG
 	systemDisableCpuCaches();
+#endif
 	for (UWORD uwTileX = uwStartX; uwTileX < uwEndX; ++uwTileX) {
 		UWORD uwDstXOffset = uwTileX << ubTileShift >> 3;
 		tTileBufferTileIndex *pTileDataColumn = pTileData[uwTileX];
@@ -755,8 +759,11 @@ static inline void tileBufferRedrawAllInternal(tTileBufferManager *pManager, UBY
 			}
 		}
 	}
+	blitWait(); // Complete the last tile before callbacks or a CPU copy.
+#if TILEBUFFER_REDRAW_HOG
 	systemRestoreCpuCaches();
 	systemSetDmaBit(DMAB_BLITHOG, 0);
+#endif
 
 	if (pManager->cbTileDraw) {
 		for (UWORD uwTileY = uwStartY; uwTileY < uwEndY; ++uwTileY) {
@@ -821,7 +828,7 @@ void tileBufferRedrawAll(tTileBufferManager *pManager) {
  * when we are executing tileBufferRedrawAllInternal, so the CPU is actually
  * blocked by the blitter and we can save the extra instructions for waiting.
  */
-#if !defined(ACE_DEBUG) && defined(BARTMAN_GCC)
+#if TILEBUFFER_REDRAW_HOG
 CHIP_CODE // stepping into chipmem annotated functions is a bit wonky on bartman's vscode plugin
 #endif
 void tileBufferRedrawBack(tTileBufferManager *pManager) {
