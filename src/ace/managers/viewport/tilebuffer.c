@@ -11,6 +11,12 @@
 
 #define TILEBUFFER_MAX_TILESET_SIZE (1 << (8 * sizeof(tTileBufferTileIndex)))
 
+#if defined(ACE_TILEBUFFER_REDRAW_HOG) && defined(BARTMAN_GCC) && !defined(ACE_USE_AGA_FEATURES) && !defined(ACE_DEBUG)
+#define TILEBUFFER_REDRAW_HOG 1
+#else
+#define TILEBUFFER_REDRAW_HOG 0
+#endif
+
 // Zero the ACE_SCROLLBUFFER_X_MARGIN_SIZE/ACE_SCROLLBUFFER_Y_MARGIN_SIZE to see the undraw
 
 static UBYTE shiftFromPowerOfTwo(UWORD uwPot) {
@@ -391,7 +397,7 @@ ALWAYS_INLINE
 static inline void tileBufferContinueTileDraw(
 	const tTileBufferManager *pManager, const tTileBufferTileIndex *pTileDataColumn,
 	UWORD uwTileY, UWORD uwBltsize, ULONG ulDstOffs, PLANEPTR pDstPlane, UBYTE isSetDst,
-	UBYTE isInterleaved
+	UBYTE isWaitForBlit, UBYTE isInterleaved
 ) {
 	tTileBufferTileIndex TileToDraw = pTileDataColumn[uwTileY];
 
@@ -407,7 +413,12 @@ static inline void tileBufferContinueTileDraw(
 			// folds away
 			pUbBltdpt = pDstPlane + ulDstOffs;
 		}
-		blitWait(); // Don't modify registers when other blit is in progress
+		if (isWaitForBlit || !TILEBUFFER_REDRAW_HOG) {
+			// this function should be inlined into the caller, where
+			// ubBlitWait should be a constant argument, so this check
+			// folds away
+			blitWait(); // Don't modify registers when other blit is in progress
+		}
 		g_pCustom->bltapt = pUbBltapt;
 		if (isSetDst) {
 			g_pCustom->bltdpt = pUbBltdpt;
@@ -419,7 +430,12 @@ static inline void tileBufferContinueTileDraw(
 		for(UBYTE ubPlane = pManager->pTileSet->Depth; ubPlane--;) {
 			UBYTE *pUbBltapt = pManager->pTileSet->Planes[ubPlane] + ulSrcOffs;
 			UBYTE *pUbBltdpt = pManager->pScroll->pBack->Planes[ubPlane] + ulDstOffs;
-			blitWait(); // Don't modify registers when other blit is in progress
+			if (isWaitForBlit || !TILEBUFFER_REDRAW_HOG) {
+				// this function should be inlined into the caller, where
+				// ubBlitWait should be a constant argument, so this check
+				// folds away
+				blitWait(); // Don't modify registers when other blit is in progress
+			}
 			g_pCustom->bltapt = pUbBltapt;
 			g_pCustom->bltdpt = pUbBltdpt;
 			g_pCustom->bltsize = uwBltsize & ~BLIT_WORDS_NON_INTERLEAVED_BIT;
@@ -487,7 +503,7 @@ void tileBufferProcess(tTileBufferManager *pManager) {
 						pManager, pTileColumn, uwTileCurr,
 						uwBltsize, ulDstOffs, pDstPlane,
 						// do not set bltdpt, it was left at the right place by the previous blit
-						0, isInterleaved
+						0, 1, isInterleaved
 					);
 					++uwTileCurr;
 					uwTileOffsY += ubTileSize;
@@ -593,7 +609,7 @@ void tileBufferProcess(tTileBufferManager *pManager) {
 				while(uwTileCurr < uwTileEnd) {
 					tileBufferContinueTileDraw(
 						pManager, pTileData[uwTileCurr], uwTilePos,
-						uwBltsize, ulDstOffs, pDstPlane, 1,
+						uwBltsize, ulDstOffs, pDstPlane, 1, 1,
 						isInterleaved
 					);
 					++uwTileCurr;
@@ -693,19 +709,25 @@ static inline void tileBufferRedrawAllInternal(tTileBufferManager *pManager, UBY
 	// Draw
 	UWORD uwBltsize = tileBufferSetupTileDraw(pManager);
 	tTileBufferTileIndex **pTileData = pManager->pTileData;
+#if TILEBUFFER_REDRAW_HOG
 	systemSetDmaBit(DMAB_BLITHOG, 1);
+#endif
 #if defined ACE_DEBUG
 	if (systemBlitterIsReleasedToOs()) {
 		logWrite("ERR: you called tileBufferRedrawAll but the blitter is not owned!");
 	}
 #endif
+#if TILEBUFFER_REDRAW_HOG
 	systemDisableCpuCaches();
+#endif
 	for (UWORD uwTileX = uwStartX; uwTileX < uwEndX; ++uwTileX) {
 		UWORD uwDstXOffset = uwTileX << ubTileShift >> 3;
 		tTileBufferTileIndex *pTileDataColumn = pTileData[uwTileX];
 		ULONG ulDstOffs = ulDstYOffset + uwDstXOffset;
 		if (isInterleaved) {
-			blitWait();
+			if (!TILEBUFFER_REDRAW_HOG) {
+				blitWait();
+			}
 			g_pCustom->bltdpt = pDstPlane + ulDstOffs;
 		}
 		UWORD uwTileY = uwStartY;
@@ -713,7 +735,7 @@ static inline void tileBufferRedrawAllInternal(tTileBufferManager *pManager, UBY
 			tileBufferContinueTileDraw(
 				pManager, pTileDataColumn, uwTileY,
 				uwBltsize, ulDstOffs, pDstPlane,
-				0, isInterleaved
+				0, 0, isInterleaved
 			);
 			if (!isInterleaved) {
 				ulDstOffs += (uwDstBytesPerRow << ubTileShift);
@@ -721,22 +743,27 @@ static inline void tileBufferRedrawAllInternal(tTileBufferManager *pManager, UBY
 		}
 		ulDstOffs = uwDstXOffset;
 		if (isInterleaved) {
-			blitWait();
+			if (!TILEBUFFER_REDRAW_HOG) {
+				blitWait();
+			}
 			g_pCustom->bltdpt = pDstPlane + ulDstOffs;
 		}
 		for (; uwTileY < uwEndY; ++uwTileY) {
 			tileBufferContinueTileDraw(
 				pManager, pTileDataColumn, uwTileY,
 				uwBltsize, ulDstOffs, pDstPlane,
-				0, isInterleaved
+				0, 0, isInterleaved
 			);
 			if (!isInterleaved) {
 				ulDstOffs += (uwDstBytesPerRow << ubTileShift);
 			}
 		}
 	}
+	blitWait(); // Complete the last tile before callbacks or a CPU copy.
+#if TILEBUFFER_REDRAW_HOG
 	systemRestoreCpuCaches();
 	systemSetDmaBit(DMAB_BLITHOG, 0);
+#endif
 
 	if (pManager->cbTileDraw) {
 		for (UWORD uwTileY = uwStartY; uwTileY < uwEndY; ++uwTileY) {
@@ -801,7 +828,7 @@ void tileBufferRedrawAll(tTileBufferManager *pManager) {
  * when we are executing tileBufferRedrawAllInternal, so the CPU is actually
  * blocked by the blitter and we can save the extra instructions for waiting.
  */
-#if !defined(ACE_DEBUG) && defined(BARTMAN_GCC)
+#if TILEBUFFER_REDRAW_HOG
 CHIP_CODE // stepping into chipmem annotated functions is a bit wonky on bartman's vscode plugin
 #endif
 void tileBufferRedrawBack(tTileBufferManager *pManager) {
