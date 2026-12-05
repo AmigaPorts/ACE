@@ -23,7 +23,9 @@
 #define MAP_TILES_X 96
 #define MAP_TILES_Y 96
 #define HUD_HEIGHT 32
-#define BOB_COUNT 5
+#define BOB_COUNT 7
+#define VAR_WIDTH_BOB_A 5 // Changes width, drawn into buffer 0
+#define VAR_WIDTH_BOB_B 6 // Same for buffer 1, as undraw uses the bob's own size
 
 typedef struct tIntroStep {
 	BYTE bDx;
@@ -133,6 +135,7 @@ static LONG s_lSimPlayerX;
 static LONG s_lSimPlayerY;
 static UBYTE s_ubSimAimAngle;
 static tDiagBob s_pBobs[BOB_COUNT];
+static UWORD s_uwVarWidthBobFrame;
 
 static void initAutoMoveState(void) {
 	s_lSimPlayerX = (LONG)s_pTileBuffer->pCamera->uPos.uwX << 8;
@@ -387,6 +390,12 @@ static void createBobs(void) {
 	initDiagBob(2, 16, 168, 72, 1, 1);
 	initDiagBob(3, 16, 248, 104, -1, 1);
 	initDiagBob(4, 32, 128, 132, 1, -1);
+
+	// Init with the wide frame, so the background buffer fits it.
+	initDiagBob(VAR_WIDTH_BOB_A, 32, 64, 32, -1, 1);
+	initDiagBob(VAR_WIDTH_BOB_B, 32, 64, 32, -1, 1);
+	s_uwVarWidthBobFrame = 0;
+
 	bobReallocateBuffers();
 	bobDiscardUndraw();
 }
@@ -428,15 +437,28 @@ static void updateBobPositions(void) {
 	}
 }
 
+static void pushVarWidthBob(void) {
+	tBob *pBob = &s_pBobs[bobGetCurrentBufferIndex() ? VAR_WIDTH_BOB_B : VAR_WIDTH_BOB_A].sBob;
+	UBYTE isWide = (s_uwVarWidthBobFrame++ / 25) & 1;
+	// Both buffers' bobs show the same frames: bob A's wide one and bob 0's narrow one.
+	tDiagBob *pFrameBob = isWide ? &s_pBobs[VAR_WIDTH_BOB_A] : &s_pBobs[0];
+
+	bobSetWidth(pBob, pFrameBob->uwSize);
+	bobSetHeight(pBob, pFrameBob->uwSize);
+	bobSetFrame(pBob, bobCalcFrameAddress(pFrameBob->pFrame, 0), bobCalcFrameAddress(pFrameBob->pMask, 0));
+	bobPush(pBob);
+}
+
 static void processScrollTileBuffer(void) {
 	bobSetCurrentBuffer(s_pTileBuffer->pScroll->pBack);
 	bobBegin(s_pTileBuffer->pScroll->pBack);
 	tileBufferProcess(s_pTileBuffer);
 	if(s_isBobsEnabled) {
 		updateBobPositions();
-		for(UBYTE i = 0; i < BOB_COUNT; ++i) {
+		for(UBYTE i = 0; i < VAR_WIDTH_BOB_A; ++i) {
 			bobPush(&s_pBobs[i].sBob);
 		}
+		pushVarWidthBob();
 	}
 	bobPushingDone();
 	bobEnd();
