@@ -135,7 +135,8 @@ static LONG s_lSimPlayerX;
 static LONG s_lSimPlayerY;
 static UBYTE s_ubSimAimAngle;
 static tDiagBob s_pBobs[BOB_COUNT];
-static UWORD s_uwVarWidthBobFrame;
+static UBYTE s_isVarWidthBobWide;
+static UBYTE s_ubVarWidthBobFrames;
 
 static void initAutoMoveState(void) {
 	s_lSimPlayerX = (LONG)s_pTileBuffer->pCamera->uPos.uwX << 8;
@@ -380,22 +381,23 @@ static void initDiagBob(
 }
 
 static void createBobs(void) {
+	s_isVarWidthBobWide = 0;
+	s_ubVarWidthBobFrames = 0;
+
 	bobManagerCreate(
 		s_pTileBuffer->pScroll->pFront,
 		s_pTileBuffer->pScroll->pBack,
 		s_pTileBuffer->pScroll->uwBmAvailHeight
 	);
+
 	initDiagBob(0, 16, 24, 24, 1, 0);
 	initDiagBob(1, 16, 96, 48, 0, 1);
 	initDiagBob(2, 16, 168, 72, 1, 1);
 	initDiagBob(3, 16, 248, 104, -1, 1);
 	initDiagBob(4, 32, 128, 132, 1, -1);
-
-	// Init with the wide frame, so the background buffer fits it.
-	initDiagBob(VAR_WIDTH_BOB_A, 32, 64, 32, -1, 1);
+	initDiagBob(VAR_WIDTH_BOB_A, 32, 64, 32, -1, 1); // wide frame to fit background buffer
 	initDiagBob(VAR_WIDTH_BOB_B, 32, 64, 32, -1, 1);
-	s_uwVarWidthBobFrame = 0;
-
+	
 	bobReallocateBuffers();
 	bobDiscardUndraw();
 }
@@ -438,10 +440,15 @@ static void updateBobPositions(void) {
 }
 
 static void pushVarWidthBob(void) {
-	tBob *pBob = &s_pBobs[bobGetCurrentBufferIndex() ? VAR_WIDTH_BOB_B : VAR_WIDTH_BOB_A].sBob;
-	UBYTE isWide = (s_uwVarWidthBobFrame++ / 25) & 1;
-	// Both buffers' bobs show the same frames: bob A's wide one and bob 0's narrow one.
-	tDiagBob *pFrameBob = isWide ? &s_pBobs[VAR_WIDTH_BOB_A] : &s_pBobs[0];
+	UBYTE ubBob = bobGetCurrentBufferIndex() == 1 ? VAR_WIDTH_BOB_B : VAR_WIDTH_BOB_A;
+	tBob *pBob = &s_pBobs[ubBob].sBob;
+
+	if(++s_ubVarWidthBobFrames == 25) {
+		s_ubVarWidthBobFrames = 0;
+		s_isVarWidthBobWide = !s_isVarWidthBobWide;
+	}
+
+	tDiagBob *pFrameBob = s_isVarWidthBobWide ? &s_pBobs[VAR_WIDTH_BOB_A] : &s_pBobs[0]; // bob 0 is a narrow one
 
 	bobSetWidth(pBob, pFrameBob->uwSize);
 	bobSetHeight(pBob, pFrameBob->uwSize);
