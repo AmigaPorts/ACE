@@ -10,7 +10,6 @@
 #include <ace/managers/copper.h>
 #include <ace/managers/key.h>
 #include <ace/managers/system.h>
-#include <ace/managers/timer.h>
 #include <ace/managers/viewport/simplebuffer.h>
 #include <ace/managers/viewport/tilebuffer.h>
 #include <ace/utils/bitmap.h>
@@ -25,35 +24,63 @@
 #define MAP_TILES_Y 96
 #define HUD_HEIGHT 32
 #define BOB_COUNT 5
-#define INTRO_FINAL_UP_FRAMES 67
+
+typedef struct tIntroStep {
+	BYTE bDx;
+	BYTE bDy;
+	UBYTE ubFrames;
+} tIntroStep;
+
+// Scroll right while the top row is still being drawn, then scroll up to show
+// it. Double buffering draws a frame later, so its steps are longer.
+static const tIntroStep s_pIntroSingleBuf[] = {
+	{0,  0,  8},
+	{2, -2,  2},
+	{2,  2,  1},
+	{2,  0, 55},
+	{2, -2, 67},
+	{0,  0,  0},
+};
+
+static const tIntroStep s_pIntroDblBuf[] = {
+	{0,  0,  8},
+	{2, -2,  3},
+	{2,  2,  2},
+	{2,  0, 60},
+	{2, -2, 67},
+	{0,  0,  0},
+};
 
 typedef struct tAutoMove {
-	BYTE bX;
-	BYTE bY;
-	BYTE bPulseX;
-	BYTE bPulseY;
+	BYTE bDx;
+	BYTE bDy;
+	BYTE bPulseDx;
+	BYTE bPulseDy;
 	BYTE bAimStep;
 } tAutoMove;
 
+// Each move lasts two seconds. The pulse is added every other tenth of
+// a second. Moves with an aim step follow a player aiming in a circle.
 static const tAutoMove s_pAutoMoves[] = {
-	{ 1,  0,  0,  0,  0},
-	{ 0,  1,  0,  0,  0},
-	{-1,  0,  0,  0,  0},
-	{ 0, -1,  0,  0,  0},
-	{-1,  0,  0, -1,  0},
-	{ 0, -1,  1,  0,  0},
-	{ 1,  0,  0,  1,  0},
-	{ 0,  1, -1,  0,  0},
-	{ 0,  0,  0,  0,  1},
-	{ 0,  0,  0,  0, -1},
-	{ 1,  0,  0,  0,  1},
-	{ 0,  1,  0,  0,  1},
-	{-1,  0,  0,  0,  1},
-	{ 0, -1,  0,  0,  1},
-	{ 1,  1,  0,  0,  1},
-	{-1,  1,  0,  0,  1},
-	{-1, -1,  0,  0,  1},
-	{ 1, -1,  0,  0,  1},
+	// dx, dy, pulse dx, pulse dy, aim step
+	{ 1,  0,  0,  0,  0}, // right
+	{ 0,  1,  0,  0,  0}, // down
+	{-1,  0,  0,  0,  0}, // left
+	{ 0, -1,  0,  0,  0}, // up
+	{-1,  0,  0, -1,  0}, // left, pulsing up
+	{ 0, -1,  1,  0,  0}, // up, pulsing right
+	{ 1,  0,  0,  1,  0}, // right, pulsing down
+	{ 0,  1, -1,  0,  0}, // down, pulsing left
+	{ 0,  0,  0,  0,  1}, // spin in place
+	{ 0,  0,  0,  0, -1}, // spin in place the other way
+	{ 1,  0,  0,  0,  1}, // spin while moving right
+	{ 0,  1,  0,  0,  1}, // spin while moving down
+	{-1,  0,  0,  0,  1}, // spin while moving left
+	{ 0, -1,  0,  0,  1}, // spin while moving up
+	{ 1,  1,  0,  0,  1}, // spin while moving down-right
+	{-1,  1,  0,  0,  1}, // spin while moving down-left
+	{-1, -1,  0,  0,  1}, // spin while moving up-left
+	{ 1, -1,  0,  0,  1}, // spin while moving up-right
 };
 
 #define SIM_PLAYER_FAST_SPEED_FP 768
@@ -99,9 +126,9 @@ static UBYTE s_ubFmode = 0;
 static UBYTE s_isBobsEnabled = 1;
 static UBYTE s_isDblBuf = 1;
 static UBYTE s_isManualMove = 0;
-static UBYTE s_isIntroPaused;
-static UWORD s_uwIntroFrame;
-static ULONG s_ulMoveStart;
+static const tIntroStep *s_pIntroStep;
+static UBYTE s_ubIntroStepFrame;
+static ULONG s_ulAutoFrame;
 static LONG s_lSimPlayerX;
 static LONG s_lSimPlayerY;
 static UBYTE s_ubSimAimAngle;
@@ -462,9 +489,10 @@ static void createView(void) {
 		TAG_TILEBUFFER_MAX_TILESET_SIZE, TILE_COUNT,
 	TAG_END);
 
-	s_uwIntroFrame = 0;
+	s_pIntroStep = s_isDblBuf ? s_pIntroDblBuf : s_pIntroSingleBuf;
+	s_ubIntroStepFrame = 0;
 	s_isManualMove = 0;
-	s_isIntroPaused = 0;
+	s_ulAutoFrame = 0;
 
 	setupPalette();
 	drawHeader();
@@ -506,8 +534,8 @@ static UBYTE getMaxBpp(void) {
 #endif
 }
 
-static UWORD getIntroFrameCount(void) {
-	return (s_isDblBuf ? 73 : 66) + INTRO_FINAL_UP_FRAMES;
+static UBYTE isIntro(void) {
+	return s_pIntroStep->ubFrames != 0;
 }
 
 static void handleConfigKeys(void) {
@@ -539,54 +567,45 @@ static void handleConfigKeys(void) {
 		drawHeader();
 	}
 	if(keyUse(KEY_SPACE)) {
-		if(s_uwIntroFrame < getIntroFrameCount()) {
-			s_isIntroPaused = !s_isIntroPaused;
-		}
-		else {
-			s_isManualMove = !s_isManualMove;
-			s_ulMoveStart = timerGet();
-			initAutoMoveState();
-			drawHeader();
-		}
+		s_isManualMove = !s_isManualMove;
+		initAutoMoveState();
+		drawHeader();
 	}
 }
 
 static void getIntroMove(WORD *pDx, WORD *pDy) {
-	UWORD uwFrame = s_uwIntroFrame++;
-	UWORD uwFirstUpEnd = s_isDblBuf ? 11 : 10;
-	UWORD uwDownEnd = s_isDblBuf ? 13 : 11;
-	UWORD uwFinalUpStart = getIntroFrameCount() - INTRO_FINAL_UP_FRAMES;
+	*pDx = s_pIntroStep->bDx;
+	*pDy = s_pIntroStep->bDy;
 
-	*pDx = uwFrame < 8 ? 0 : 2;
-	*pDy = 0;
-	// Suspend the top row while scrolling right, then resume it and bring it into view.
-	if((uwFrame >= 8 && uwFrame < uwFirstUpEnd) || uwFrame >= uwFinalUpStart) {
-		*pDy = -2;
-	}
-	else if(uwFrame >= uwFirstUpEnd && uwFrame < uwDownEnd) {
-		*pDy = 2;
+	if(++s_ubIntroStepFrame == s_pIntroStep->ubFrames) {
+		++s_pIntroStep;
+		s_ubIntroStepFrame = 0;
 	}
 }
 
 static void getAutoMove(WORD *pDx, WORD *pDy) {
-	ULONG ulElapsed = timerGetDelta(s_ulMoveStart, timerGet());
-	ULONG ulFreq = systemGetVerticalBlankFrequency();
-	ULONG ulStep = ulElapsed / (ulFreq * 2);
+	ULONG ulFrame = s_ulAutoFrame++;
+	UBYTE ubFreq = systemGetVerticalBlankFrequency();
+	ULONG ulStep = ulFrame / (2 * ubFreq);
 	const tAutoMove *pMove = &s_pAutoMoves[ulStep % ARRAY_SIZE(s_pAutoMoves)];
 
 	if(!pMove->bAimStep) {
-		UBYTE isPulseOn = ((ulElapsed / MAX(1, ulFreq / 10)) & 1) == 0;
-		*pDx = 2 * (pMove->bX + isPulseOn * pMove->bPulseX);
-		*pDy = 2 * (pMove->bY + isPulseOn * pMove->bPulseY);
+		UBYTE isPulseOn = ((ulFrame / (ubFreq / 10)) & 1) == 0;
+		*pDx = 2 * (pMove->bDx + isPulseOn * pMove->bPulseDx);
+		*pDy = 2 * (pMove->bDy + isPulseOn * pMove->bPulseDy);
+		// Keep the "player" under the camera, so spinning starts from here.
 		initAutoMoveState();
 		return;
 	}
 
-	WORD wSpeed = pMove->bX && pMove->bY ? SIM_PLAYER_FAST_SPEED_FP * 7 / 10 : SIM_PLAYER_FAST_SPEED_FP;
+	WORD wSpeed = SIM_PLAYER_FAST_SPEED_FP;
+	if(pMove->bDx && pMove->bDy) {
+		wSpeed = wSpeed * 7 / 10;
+	}
 
 	s_ubSimAimAngle = (s_ubSimAimAngle + pMove->bAimStep) & 63;
-	s_lSimPlayerX += pMove->bX * wSpeed;
-	s_lSimPlayerY += pMove->bY * wSpeed;
+	s_lSimPlayerX += pMove->bDx * wSpeed;
+	s_lSimPlayerY += pMove->bDy * wSpeed;
 
 	WORD wAimX = (s_pSinTable[(s_ubSimAimAngle + 16) & 63] * SIM_AIM_RADIUS) >> 8;
 	WORD wAimY = (s_pSinTable[s_ubSimAimAngle] * SIM_AIM_RADIUS) >> 8;
@@ -631,26 +650,17 @@ void gsTestDiagScrollTileBufferLoop(void) {
 	}
 
 	handleConfigKeys();
-	if(s_isIntroPaused) {
-		vPortWaitForEnd(s_pTileVPort);
-		return;
-	}
-	UWORD uwIntroFrameCount = getIntroFrameCount();
-	UBYTE isIntro = s_uwIntroFrame < uwIntroFrameCount;
-	if(isIntro) {
-		getIntroMove(&wDx, &wDy);
-	}
-	else if(s_isManualMove) {
+	// Manual movement pauses the intro and the auto moves; both resume where they stopped.
+	if(s_isManualMove) {
 		getManualMove(&wDx, &wDy);
+	}
+	else if(isIntro()) {
+		getIntroMove(&wDx, &wDy);
 	}
 	else {
 		getAutoMove(&wDx, &wDy);
 	}
 	cameraMoveBy(s_pTileBuffer->pCamera, wDx, wDy);
-	if(isIntro && s_uwIntroFrame == uwIntroFrameCount) {
-		s_ulMoveStart = timerGet();
-		initAutoMoveState();
-	}
 	processScrollTileBuffer();
 	copProcessBlocks();
 	vPortWaitForEnd(s_pTileVPort);
