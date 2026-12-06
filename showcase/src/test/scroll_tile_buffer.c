@@ -23,7 +23,9 @@
 #define MAP_TILES_X 96
 #define MAP_TILES_Y 96
 #define HUD_HEIGHT 32
-#define BOB_COUNT 5
+#define BOB_COUNT 7
+#define VAR_WIDTH_BOB_A 5 // Changes width, drawn into buffer 0
+#define VAR_WIDTH_BOB_B 6 // Same for buffer 1, as undraw uses the bob's own size
 
 typedef struct tIntroStep {
 	BYTE bDx;
@@ -133,6 +135,8 @@ static LONG s_lSimPlayerX;
 static LONG s_lSimPlayerY;
 static UBYTE s_ubSimAimAngle;
 static tDiagBob s_pBobs[BOB_COUNT];
+static UBYTE s_isVarWidthBobWide;
+static UBYTE s_ubVarWidthBobFrames;
 
 static void initAutoMoveState(void) {
 	s_lSimPlayerX = (LONG)s_pTileBuffer->pCamera->uPos.uwX << 8;
@@ -377,16 +381,23 @@ static void initDiagBob(
 }
 
 static void createBobs(void) {
+	s_isVarWidthBobWide = 0;
+	s_ubVarWidthBobFrames = 0;
+
 	bobManagerCreate(
 		s_pTileBuffer->pScroll->pFront,
 		s_pTileBuffer->pScroll->pBack,
 		s_pTileBuffer->pScroll->uwBmAvailHeight
 	);
+
 	initDiagBob(0, 16, 24, 24, 1, 0);
 	initDiagBob(1, 16, 96, 48, 0, 1);
 	initDiagBob(2, 16, 168, 72, 1, 1);
 	initDiagBob(3, 16, 248, 104, -1, 1);
 	initDiagBob(4, 32, 128, 132, 1, -1);
+	initDiagBob(VAR_WIDTH_BOB_A, 32, 64, 32, -1, 1); // wide frame to fit background buffer
+	initDiagBob(VAR_WIDTH_BOB_B, 32, 64, 32, -1, 1);
+	
 	bobReallocateBuffers();
 	bobDiscardUndraw();
 }
@@ -428,15 +439,33 @@ static void updateBobPositions(void) {
 	}
 }
 
+static void pushVarWidthBob(void) {
+	UBYTE ubBob = bobGetCurrentBufferIndex() == 1 ? VAR_WIDTH_BOB_B : VAR_WIDTH_BOB_A;
+	tBob *pBob = &s_pBobs[ubBob].sBob;
+
+	if(++s_ubVarWidthBobFrames == 25) {
+		s_ubVarWidthBobFrames = 0;
+		s_isVarWidthBobWide = !s_isVarWidthBobWide;
+	}
+
+	tDiagBob *pFrameBob = s_isVarWidthBobWide ? &s_pBobs[VAR_WIDTH_BOB_A] : &s_pBobs[0]; // bob 0 is a narrow one
+
+	bobSetWidth(pBob, pFrameBob->uwSize);
+	bobSetHeight(pBob, pFrameBob->uwSize);
+	bobSetFrame(pBob, bobCalcFrameAddress(pFrameBob->pFrame, 0), bobCalcFrameAddress(pFrameBob->pMask, 0));
+	bobPush(pBob);
+}
+
 static void processScrollTileBuffer(void) {
 	bobSetCurrentBuffer(s_pTileBuffer->pScroll->pBack);
 	bobBegin(s_pTileBuffer->pScroll->pBack);
 	tileBufferProcess(s_pTileBuffer);
 	if(s_isBobsEnabled) {
 		updateBobPositions();
-		for(UBYTE i = 0; i < BOB_COUNT; ++i) {
+		for(UBYTE i = 0; i < VAR_WIDTH_BOB_A; ++i) {
 			bobPush(&s_pBobs[i].sBob);
 		}
+		pushVarWidthBob();
 	}
 	bobPushingDone();
 	bobEnd();
